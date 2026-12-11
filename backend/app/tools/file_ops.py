@@ -20,10 +20,11 @@ from app.tools.registry import (
 
 
 # ---------------------------------------------------------------------------
-# 占位工具元信息（文件工具 5 = 3 真 + 2 占位）
+# 占位工具元信息（文件工具 6 = 3 真 + 3 占位）
 # ---------------------------------------------------------------------------
 _PLACEHOLDERS: list[tuple[str, str, str]] = [
     ("file_rename", "批量重命名", "按规则批量修改文件名（前缀/后缀/序号）（占位）。"),
+    ("file_compare", "文件对比", "逐字节或逐行对比两个文件（占位）。"),
     ("file_text_replace", "文本替换", "在文本文件中批量替换字符串（占位）。"),
 ]
 
@@ -285,7 +286,7 @@ class _FilePlaceholder(ToolHandler):
 # 注册函数
 # ---------------------------------------------------------------------------
 def register_file_tools() -> None:
-    """注册文件类全部工具（3 真 + 2 占位）。"""
+    """注册文件类全部工具（3 真 + 3 占位）。"""
     tool_registry.register(FileMergeHandler())
     tool_registry.register(FileSplitHandler())
     tool_registry.register(FileHashHandler())
