@@ -1,0 +1,10 @@
+# Box Hub frontend .dockerignore
+node_modules/
+dist/
+.vite/
+.idea/
+.vscode/
+*.log
+.DS_Store
+.env
+.env.*

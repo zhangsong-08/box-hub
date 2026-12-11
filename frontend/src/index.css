@@ -1,0 +1,99 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============== Global Reset ============== */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  line-height: 1.5;
+}
+
+/* ============== Light Theme (默认) ============== */
+:root {
+  --bg: #f6f7fb;
+  --surface: #ffffff;
+  --surface-muted: #f1f3f8;
+  --sidebar: #0f172a;
+  --text: #1f2937;
+  --text-muted: #6b7280;
+  --text-invert: #f1f5f9;
+  --border: #e5e7eb;
+  --card-border: #eceff4;
+  --brand: #3b82f6;
+  --brand-hover: #2563eb;
+
+  /* 面板 / 代码 / 细节层 — 亮主题专属可见层（TasksPage / RightPanel / 详情卡通用） */
+  --panel-bg: #ffffff;
+  --panel-border: #e5e7eb;
+  --panel-subtle: #f9fafb;
+  --panel-hover: #f3f4f6;
+  --divider: #eef2f7;
+  --code-bg: #f8fafc;
+  --code-border: #e2e8f0;
+  --tag-muted: #475569;
+  color-scheme: light;
+}
+
+/* ============== Dark Theme ============== */
+.dark {
+  --bg: #0b1220;
+  --surface: #131b2e;
+  --surface-muted: #0f172a;
+  --sidebar: #0b1220;
+  --text: #f1f5f9;
+  --text-muted: #94a3b8;
+  --text-invert: #f1f5f9;
+  --border: #1e293b;
+  --card-border: #1e293b;
+  --brand: #3b82f6;
+  --brand-hover: #2563eb;
+
+  --panel-bg: #0f172a;
+  --panel-border: rgba(255, 255, 255, 0.1);
+  --panel-subtle: rgba(255, 255, 255, 0.03);
+  --panel-hover: rgba(255, 255, 255, 0.04);
+  --divider: rgba(255, 255, 255, 0.06);
+  --code-bg: rgba(0, 0, 0, 0.3);
+  --code-border: rgba(255, 255, 255, 0.05);
+  --tag-muted: #64748b;
+  color-scheme: dark;
+}
+
+/* ============== Scrollbar ============== */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.3);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.5);
+}
+
+/* Hide scrollbar util (保留滚动能力) */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

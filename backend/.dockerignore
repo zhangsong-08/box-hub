@@ -1,0 +1,22 @@
+# Box Hub backend .dockerignore
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.venv3*/
+.idea/
+.vscode/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+*.db
+*.sqlite*
+data/
+uploads/
+outputs/
+logs/
+tasks/
+.venv*
+.env
+.env.*
+.DS_Store

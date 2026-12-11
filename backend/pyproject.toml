@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "box-hub-backend"
+version = "0.1.0"
+description = "Box Hub · 统一工具箱平台后端（FastAPI + SQLModel + SQLite）"
+readme = "../README.md"
+requires-python = ">=3.11"
+authors = [{ name = "song08" }]
+license = { text = "MIT" }
+keywords = ["box-hub", "toolbox", "fastapi", "converter", "utilities"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+dependencies = []
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "N", "PYI", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+ignore_missing_imports = true
+warn_return_any = false
+
+[tool.mypy.plugins]

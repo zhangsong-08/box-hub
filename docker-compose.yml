@@ -1,0 +1,63 @@
+version: "3.9"
+
+# Box Hub · 统一工具箱平台 — Docker 一键部署
+# 作者：song | License: MIT
+
+volumes:
+  static-assets:   # 前端静态构建产物（frontend → caddy 共享）
+  caddy-data:      # Caddy 自动 HTTPS 数据
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: box-hub-backend:latest
+    container_name: box-hub-backend
+    environment:
+      - BOX_HUB_AUTH=${BOX_HUB_AUTH:-none}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin}
+      - SECRET_KEY=${SECRET_KEY:-change-me-to-random-in-prod}
+      - DATA_DIR=/data
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./data:/data
+    ports:
+      # 默认仅本机可访问；公网部署时将 BACKEND_BIND 改为 0.0.0.0
+      - "${BACKEND_BIND:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # 仅产出静态文件，不对外服务（通过 named volume 共享给 caddy）
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: box-hub-frontend:latest
+    container_name: box-hub-frontend
+    volumes:
+      - static-assets:/srv:rw
+    restart: "no"  # 构建复制后不需要持续运行；或使用 unless-stopped 占位
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: box-hub-caddy
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Shanghai
+    ports:
+      # 默认仅本机可访问；公网部署时将 PUBLIC_BIND 改为 0.0.0.0
+      - "${PUBLIC_BIND:-127.0.0.1}:${HTTP_PORT:-8080}:80"
+      - "${PUBLIC_BIND:-127.0.0.1}:${HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - static-assets:/srv:ro
+    depends_on:
+      - backend
+      - frontend

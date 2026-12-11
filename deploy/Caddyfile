@@ -1,0 +1,24 @@
+:80 {
+    # Box Hub 反代入口
+    # SSE：立即 flush（不要默认缓冲）
+    handle /sse/* {
+        reverse_proxy backend:8000 {
+            flush_interval -1
+            header_up Connection {>Connection}
+            header_up Upgrade {>Upgrade}
+        }
+    }
+
+    # API
+    handle /api/* {
+        reverse_proxy backend:8000
+    }
+
+    # 静态资源 + SPA 回退
+    handle {
+        root * /srv
+        try_files {path} /index.html
+        file_server
+        encode gzip zstd
+    }
+}
