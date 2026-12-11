@@ -47,7 +47,7 @@
 ### Linux / macOS
 
 ```bash
-git clone <your-repo-url> box-hub
+git clone https://github.com/zhangsong-08/box-hub.git
 cd box-hub
 bash scripts/install.sh
 ```
@@ -65,7 +65,7 @@ sudo systemctl status boxhub
 ### Windows
 
 ```powershell
-git clone <your-repo-url> box-hub
+git clone https://github.com/zhangsong-08/box-hub.git
 cd box-hub
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
