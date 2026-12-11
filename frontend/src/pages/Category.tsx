@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { useOwnerHash } from "@/hooks/useOwnerHash";
+import { useToolPrefs } from "@/hooks/useToolPrefs";
 
 const API = import.meta.env.VITE_API_BASE ?? (typeof window !== "undefined" ? `${window.location.protocol}//${window.location.hostname}:${window.__BACKEND_PORT__ ?? 8765}` : "");
 
@@ -493,6 +494,7 @@ function ToolDetailPanel({
 }) {
   const { t } = useI18n();
   const { ownerHash } = useOwnerHash();
+  const { isFavorite, toggleFavorite, recordRecent } = useToolPrefs();
   const navigate = useNavigate();
   const [params, setParams] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -508,6 +510,12 @@ function ToolDetailPanel({
       logsBoxRef.current.scrollTop = logsBoxRef.current.scrollHeight;
     }
   }, [run?.logs]);
+
+  // 打开工具详情即记入「最近使用」
+  useEffect(() => {
+    recordRecent({ id: tool.id, title: tool.title, category: tool.category });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tool.id]);
 
   // 程序化下载：用 fetch + blob，避免 <a href> 导航触发 beforeunload 弹窗
   const handleDownload = async (): Promise<void> => {
@@ -863,6 +871,19 @@ function ToolDetailPanel({
           {t("cat.back")}
         </button>
         <div className="font-semibold text-[var(--text)] truncate">{tool.title}</div>
+        <button
+          type="button"
+          onClick={() => toggleFavorite({ id: tool.id, title: tool.title, category: tool.category })}
+          title={isFavorite(tool.id) ? t("cat.unfavorite") : t("cat.favorite")}
+          aria-label={isFavorite(tool.id) ? t("cat.unfavorite") : t("cat.favorite")}
+          className={`ml-auto shrink-0 rounded-lg border px-2.5 py-1 text-sm transition ${
+            isFavorite(tool.id)
+              ? "border-amber-400/50 bg-amber-400/15 text-amber-500"
+              : "border-[var(--card-border)] text-[var(--text-muted)] hover:text-amber-500"
+          }`}
+        >
+          {isFavorite(tool.id) ? "★" : "☆"}
+        </button>
       </div>
       <div className="p-5 space-y-4">
         <div className="flex flex-wrap items-center gap-2 text-xs">

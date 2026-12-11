@@ -7,6 +7,7 @@ import AdminPage from "@/pages/AdminPage";
 import TasksPage from "@/pages/TasksPage";
 import SettingsPage from "@/pages/SettingsPage";
 import DocsPage from "@/pages/DocsPage";
+import SharePage from "@/pages/SharePage";
 import NoRefreshGuard from "@/components/NoRefreshGuard";
 
 function App() {
@@ -14,6 +15,9 @@ function App() {
     <>
       <NoRefreshGuard />
       <Routes>
+        {/* 公开分享页：无需登录、无侧栏 */}
+        <Route path="/s/:token" element={<SharePage />} />
+
         <Route element={<Layout />}>
           <Route path="/" element={<Home />} />
           {/* 固定路由必须放在 :category 通配路由之前，否则会被错误解析为分类名 */}

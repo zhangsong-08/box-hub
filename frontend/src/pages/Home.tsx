@@ -1,8 +1,16 @@
 ﻿import { Link } from "react-router-dom";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { useToolPrefs, type ToolRef } from "@/hooks/useToolPrefs";
 
 const API = import.meta.env.VITE_API_BASE ?? (typeof window !== "undefined" ? `${window.location.protocol}//${window.location.hostname}:${window.__BACKEND_PORT__ ?? 8765}` : "");
+
+/** 后端分类名 → 前端路由段 */
+const CAT_ROUTE_ALIAS: Record<string, string> = {
+  file: "files",
+  image: "images",
+  net: "network",
+};
 
 /* ============== 图标基础 ============== */
 const baseIcon = {
@@ -648,11 +656,22 @@ function SectionTitle({
 /* ============== 主组件 ============== */
 function Home(): JSX.Element {
   const { t } = useI18n();
+  const { favorites, recent, toggleFavorite, clearRecent } = useToolPrefs();
   const [info, setInfo] = useState<SysInfoBannerData>(DEFAULT_INFO);
   const [catCounts, setCatCounts] = useState<Record<string, number>>(() =>
     Object.fromEntries(MODULES_BASE.map((m) => [m.key, 0]))
   );
   const [loadingCats, setLoadingCats] = useState(true);
+
+  // 收藏优先，其次最近使用，去重后最多展示 8 个
+  const quickTools = useMemo<ToolRef[]>(() => {
+    const map = new Map<string, ToolRef>();
+    favorites.forEach((f) => map.set(f.id, f));
+    recent.forEach((r) => {
+      if (!map.has(r.id)) map.set(r.id, r);
+    });
+    return Array.from(map.values()).slice(0, 8);
+  }, [favorites, recent]);
 
   useEffect(() => {
     let canceled = false;
@@ -755,6 +774,61 @@ function Home(): JSX.Element {
       <div className="mb-6">
         <WelcomeBanner info={info} />
       </div>
+
+      {/* 我的工具：收藏 + 最近使用 */}
+      <SectionTitle
+        extra={
+          recent.length > 0 ? (
+            <button
+              type="button"
+              onClick={clearRecent}
+              className="text-xs text-[var(--text-muted)] transition hover:text-[var(--text)]"
+            >
+              {t("home.clearRecent")}
+            </button>
+          ) : null
+        }
+      >
+        {t("home.myTools")}
+      </SectionTitle>
+      {quickTools.length === 0 ? (
+        <p className="mb-8 rounded-xl border border-dashed border-[var(--card-border)] px-4 py-5 text-sm text-[var(--text-muted)]">
+          {t("home.myToolsEmpty")}
+        </p>
+      ) : (
+        <section className="mb-8 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {quickTools.map((tool) => {
+            const fav = favorites.some((f) => f.id === tool.id);
+            const route = CAT_ROUTE_ALIAS[tool.category] ?? tool.category;
+            return (
+              <div
+                key={tool.id}
+                className="group relative rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-4 pr-10 transition hover:border-[var(--brand)]/50"
+              >
+                <Link to={`/${route}/${tool.id}`} className="block">
+                  <p className="truncate text-sm font-medium text-[var(--text)]" title={tool.title}>
+                    {tool.title}
+                  </p>
+                  <p className="mt-1 truncate text-[11px] text-[var(--text-muted)]">
+                    {t(`cat.${tool.category}`)} · <span className="font-mono">{tool.id}</span>
+                  </p>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => toggleFavorite(tool)}
+                  aria-label={fav ? t("cat.unfavorite") : t("cat.favorite")}
+                  title={fav ? t("cat.unfavorite") : t("cat.favorite")}
+                  className={`absolute right-2 top-2 rounded-md px-1.5 py-0.5 text-sm transition ${
+                    fav ? "text-amber-500" : "text-[var(--text-muted)] hover:text-amber-500"
+                  }`}
+                >
+                  {fav ? "★" : "☆"}
+                </button>
+              </div>
+            );
+          })}
+        </section>
+      )}
 
       {/* 工具模块 */}
       <SectionTitle

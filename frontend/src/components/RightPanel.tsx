@@ -356,6 +356,63 @@ function IdentityCard(): JSX.Element {
   const [token, setToken] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [qrSvg, setQrSvg] = useState<string | null>(null);
+  const [qrLoading, setQrLoading] = useState(false);
+  const [qrError, setQrError] = useState("");
+
+  /** 复制密钥（http 局域网下 navigator.clipboard 不可用时回退 execCommand） */
+  const copyKey = async (): Promise<void> => {
+    if (!identity.key) return;
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(identity.key);
+      ok = true;
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = identity.key;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        ok = document.execCommand("copy");
+      } catch {
+        ok = false;
+      }
+      document.body.removeChild(ta);
+    }
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }
+  };
+
+  /** 展示 / 收起密钥二维码 */
+  const toggleQr = async (): Promise<void> => {
+    if (qrSvg) {
+      setQrSvg(null);
+      return;
+    }
+    if (!identity.key) return;
+    setQrLoading(true);
+    setQrError("");
+    try {
+      const r = await fetch(`${API}/api/auth/key-qr`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: identity.key }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = (await r.json()) as { svg?: string };
+      if (!j.svg) throw new Error("empty svg");
+      setQrSvg(j.svg);
+    } catch {
+      setQrError(t("rp.qrFailed"));
+    } finally {
+      setQrLoading(false);
+    }
+  };
 
   /** 下载密钥为 txt 文件 */
   const downloadKey = (): void => {
@@ -409,6 +466,23 @@ function IdentityCard(): JSX.Element {
             <p className="mt-0.5 font-mono text-sm font-semibold tracking-[0.18em] text-[var(--text)]">
               {identity.key}
             </p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={copyKey}
+                className="rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-2 py-1.5 text-xs font-medium text-[var(--text)] transition hover:opacity-90"
+              >
+                {copied ? `✓ ${t("rp.copied")}` : t("rp.copyKey")}
+              </button>
+              <button
+                type="button"
+                onClick={toggleQr}
+                disabled={qrLoading}
+                className="rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-2 py-1.5 text-xs font-medium text-[var(--text)] transition hover:opacity-90 disabled:opacity-60"
+              >
+                {qrLoading ? "..." : qrSvg ? t("rp.hideQr") : t("rp.showQr")}
+              </button>
+            </div>
             <button
               type="button"
               onClick={downloadKey}
@@ -416,6 +490,19 @@ function IdentityCard(): JSX.Element {
             >
               ⬇ {t("rp.downloadKey")}
             </button>
+            {qrSvg && (
+              <div className="mt-2 flex flex-col items-center gap-1 rounded-lg border border-[var(--card-border)] bg-white p-2">
+                {/* 二维码由后端生成（仅含密钥文本），此处内联渲染 */}
+                <div
+                  className="h-32 w-32 [&>svg]:h-full [&>svg]:w-full"
+                  dangerouslySetInnerHTML={{ __html: qrSvg }}
+                />
+                <p className="text-[10px] text-slate-500">{t("rp.qrHint")}</p>
+              </div>
+            )}
+            {qrError && (
+              <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">{qrError}</p>
+            )}
           </div>
         )}
 

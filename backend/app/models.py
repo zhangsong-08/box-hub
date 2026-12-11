@@ -57,6 +57,20 @@ class Setting(SQLModel, table=True):
     value: str = Field(default="")
 
 
+class ShareLink(SQLModel, table=True):
+    """文件分享链接：带过期时间与可选提取码，可撤销。"""
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    token: str = Field(max_length=32, unique=True, index=True)
+    task_id: uuid.UUID = Field(index=True)
+    owner_hash: Optional[str] = Field(default=None, max_length=64, index=True)
+    passcode_hash: Optional[str] = Field(default=None, max_length=256)
+    expires_at: datetime = Field(index=True)
+    created_at: datetime = Field(default_factory=datetime.utcnow, index=True)
+    downloads: int = Field(default=0)
+    revoked: bool = Field(default=False)
+
+
 class AppLog(SQLModel, table=True):
     """应用日志表。"""
 

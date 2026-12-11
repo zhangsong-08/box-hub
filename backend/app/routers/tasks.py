@@ -18,6 +18,7 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse
 from fastapi.security import APIKeyQuery
+from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import Session, select
 
@@ -281,6 +282,96 @@ async def cancel_task(id: uuid.UUID, db: SessionDep) -> Response:
         pass
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---- 批量操作：重试 / 删除 ----
+class BatchIdsBody(BaseModel):
+    """批量操作的任务 ID 列表。"""
+
+    ids: list[uuid.UUID] = []
+
+
+@router.post("/tasks/batch/retry")
+async def batch_retry(body: BatchIdsBody, db: SessionDep) -> dict[str, Any]:
+    """批量重试失败 / 已取消的任务，返回成功与失败明细。"""
+    if not body.ids:
+        raise HTTPException(status_code=400, detail="未选择任务")
+    if len(body.ids) > 200:
+        raise HTTPException(status_code=400, detail="单次最多操作 200 个任务")
+
+    ok: list[str] = []
+    failed: list[dict[str, str]] = []
+    rows = db.exec(select(Task).where(Task.id.in_(body.ids))).all()  # type: ignore[attr-defined]
+    by_id = {t.id: t for t in rows}
+
+    for task_id in body.ids:
+        t = by_id.get(task_id)
+        if t is None:
+            failed.append({"id": str(task_id), "error": "任务不存在"})
+            continue
+        if t.status not in ("failed", "cancelled"):
+            failed.append({"id": str(task_id), "error": f"状态 {t.status} 不支持重试"})
+            continue
+        t.status = "pending"
+        t.progress = 0
+        t.error = None
+        t.result_path = None
+        t.download_token = None
+        t.started_at = None
+        t.finished_at = None
+        db.add(t)
+        ok.append(str(task_id))
+
+    try:
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"批量重试失败: {exc}") from exc
+
+    for task_id in ok:
+        t = by_id[uuid.UUID(task_id)]
+        enqueue_task(t.id, t.task_type, t.params or {})
+
+    return {"retried": len(ok), "ok": ok, "failed": failed}
+
+
+@router.post("/tasks/batch/delete")
+async def batch_delete(body: BatchIdsBody, db: SessionDep) -> dict[str, Any]:
+    """批量删除：进行中的任务先取消，已结束的任务直接移除记录。"""
+    if not body.ids:
+        raise HTTPException(status_code=400, detail="未选择任务")
+    if len(body.ids) > 200:
+        raise HTTPException(status_code=400, detail="单次最多操作 200 个任务")
+
+    rows = db.exec(select(Task).where(Task.id.in_(body.ids))).all()  # type: ignore[attr-defined]
+    by_id = {t.id: t for t in rows}
+    deleted: list[str] = []
+    failed: list[dict[str, str]] = []
+
+    for task_id in body.ids:
+        t = by_id.get(task_id)
+        if t is None:
+            failed.append({"id": str(task_id), "error": "任务不存在"})
+            continue
+        if t.status in ("pending", "running"):
+            if t.status == "running":
+                worker_pool.cancel(t.id)
+            t.status = "cancelled"
+            t.finished_at = datetime.utcnow()
+            t.error = "任务已被批量取消"
+            db.add(t)
+            deleted.append(str(task_id))
+            continue
+        db.delete(t)  # type: ignore[attr-defined]
+        deleted.append(str(task_id))
+
+    try:
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"批量删除失败: {exc}") from exc
+
+    return {"deleted": len(deleted), "ok": deleted, "failed": failed}
 
 
 # ---- POST /tasks/{id}/retry ----

@@ -17,6 +17,7 @@ from app.models import Setting
 from app.routers import auth as auth_router
 from app.routers.auth import require_local_auth
 from app.routers import files as files_router
+from app.routers import share as share_router
 from app.routers import system as system_router
 from app.routers import tasks as tasks_router
 from app.routers import tools as tools_router
@@ -77,15 +78,47 @@ app = FastAPI(
     dependencies=[Depends(require_local_auth)],
 )
 
-# CORS：允许局域网访问（IIS 反代 / 直连开发均覆盖）
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["Content-Disposition", "Content-Length"],
-)
+
+@app.middleware("http")
+async def security_headers(request, call_next):  # type: ignore[no-untyped-def]
+    """统一安全响应头：禁止 MIME 嗅探 / 限制框架嵌套 / 收紧 Referrer 与设备权限。"""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    return response
+
+
+# CORS：默认仅允许本机来源（localhost / 127.0.0.1 任意端口），
+# 其它来源需通过 BOX_HUB_CORS_ORIGINS 显式放行，避免任意站点携带 Cookie 调用 API。
+_LOCAL_ORIGIN_REGEX = r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
+_EXTRA_ORIGINS = [
+    o.strip().rstrip("/") for o in settings.BOX_HUB_CORS_ORIGINS.split(",") if o.strip()
+]
+
+if "*" in _EXTRA_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["Content-Disposition", "Content-Length"],
+    )
+else:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_EXTRA_ORIGINS,
+        allow_origin_regex=_LOCAL_ORIGIN_REGEX,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["*"],
+        expose_headers=["Content-Disposition", "Content-Length"],
+    )
 
 
 @app.get("/api/ping", tags=["health"])
@@ -99,6 +132,7 @@ app.include_router(system_router.router)
 app.include_router(tools_router.router)
 app.include_router(tasks_router.router)
 app.include_router(files_router.router)
+app.include_router(share_router.router)
 
 
 # ============================================================
@@ -121,5 +155,13 @@ if os.path.isdir(_DIST_DIR):
             raise HTTPException(status_code=404, detail="Not Found")
         candidate = os.path.abspath(os.path.join(_DIST_DIR, full_path))
         if full_path and candidate.startswith(_DIST_DIR) and os.path.isfile(candidate):
-            return FileResponse(candidate)
-        return FileResponse(os.path.join(_DIST_DIR, "index.html"))
+            # 入口配置与 index.html 不缓存，避免升级后仍加载旧的后端端口配置
+            no_store = full_path in ("backend-config.js", "index.html")
+            return FileResponse(
+                candidate,
+                headers={"Cache-Control": "no-store"} if no_store else None,
+            )
+        return FileResponse(
+            os.path.join(_DIST_DIR, "index.html"),
+            headers={"Cache-Control": "no-store"},
+        )

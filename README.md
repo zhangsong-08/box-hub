@@ -98,6 +98,21 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\install.ps1 -Public -Po
 
 本仓库仅为 **Web 端**（前后端一体）。桌面端、移动端等其他端请使用各自独立的仓库，不要混入本仓库。
 
+### 升级到最新版本
+
+```bash
+# Linux / macOS
+scripts/linux/update.sh
+
+# Windows（PowerShell）
+powershell -ExecutionPolicy Bypass -File scripts\windows\update.ps1
+
+# 只更新代码与依赖、跳过前端构建
+powershell -ExecutionPolicy Bypass -File scripts\windows\update.ps1 -SkipBuild
+```
+
+脚本会依次执行：`git pull --ff-only` → 更新后端依赖 → 构建前端 → 重启服务；检测到 Docker 时直接 `docker compose up -d --build`。
+
 ***
 
 ## 🚀 本地开发
@@ -175,6 +190,32 @@ SECRET_KEY=please-change-to-64bytes-random
                         └─ 其它   → 静态资源 (SPA /index.html 回退 + gzip)
 ```
 
+### 多架构镜像（amd64 / arm64，适配树莓派等 ARM 设备）
+
+```bash
+# 需要 Docker Buildx（首次执行一次 builder 初始化）
+docker buildx create --name boxhub --use --bootstrap
+
+# 同时构建两种架构并推送
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  -t <your-dockerhub>/box-hub-backend:latest \
+  --push ./backend
+
+# 树莓派等设备直接拉取
+docker pull <your-dockerhub>/box-hub-backend:latest
+```
+
+> 前端镜像同理替换 `./frontend`。ARM 设备上 LibreOffice 体积较大，可自行裁剪 `backend/Dockerfile` 中的引擎安装列表。
+
+### CORS 配置
+
+默认只允许 `localhost` / `127.0.0.1` 任意端口访问 API。若前端部署在独立域名或 IIS 端口，需要在 `.env` 中显式放行：
+
+```bash
+BOX_HUB_CORS_ORIGINS=http://192.168.1.10:26101,https://box.example.com
+```
+
 ***
 
 ## 🔧 引擎 & 能力探测
@@ -204,7 +245,7 @@ box-hub/
 │  └─ Dockerfile    多阶段构建 → busybox static /srv 输出
 ├─ backend/         FastAPI + SQLModel + SQLite + SSE
 │  ├─ app/
-│  │  ├─ routers/   auth / files / tasks / tools / system
+│  │  ├─ routers/   auth / files / tasks / tools / system / share
 │  │  ├─ tasks/     queue.py（asyncio 工作池 + SQLite 持久化 + 进度 emit）
 │  │  ├─ tools/     registry + 8× ops 模块（18 真实 handler）
 │  │  ├─ engines.py 6× 引擎探测（ffmpeg/libreoffice/imagemagick/ping/dns/python）
@@ -217,8 +258,8 @@ box-hub/
 ├─ crates/hash-fast Rust PYO3 可选加速（SHA-256/MD5）
 ├─ deploy/Caddyfile Caddy 2 反代 + SPA 回退 + SSE 无缓冲 + gzip
 ├─ scripts/
-│  ├─ linux/        install.sh / run-backend.sh
-│  └─ windows/      install.ps1 / start-boxhub.ps1 / stop-boxhub.ps1
+│  ├─ linux/        install.sh / run-backend.sh / update.sh
+│  └─ windows/      install.ps1 / start-boxhub.ps1 / stop-boxhub.ps1 / update.ps1
 ├─ data/            运行时数据 (uploads / outputs / tasks / logs / app.db)
 ├─ docker-compose.yml
 ├─ .env.example     部署配置示例
@@ -226,6 +267,52 @@ box-hub/
 ├─ LICENSE          MIT  Copyright (c) 2026 song08
 └─ README.md
 ```
+
+***
+
+## 🏗️ 架构总览
+
+```
+┌────────────────────────────────┐
+│ 浏览器 (React 18 + TS + Vite)   │
+│ 首页 / 分类 / 任务 / 设置 / 分享 │
+└───────────────┬────────────────┘
+                │ HTTP + SSE（Cookie 会话 / owner_hash 身份）
+┌───────────────▼────────────────┐
+│ FastAPI (backend/app)          │
+│ ├─ routers: auth / files /     │
+│ │            tasks / tools /   │
+│ │            system / share    │
+│ ├─ 任务队列: asyncio worker 池  │
+│ ├─ 工具注册表: 102 个工具       │
+│ └─ 引擎探测: ffmpeg / LO / IM  │
+└───────┬────────────────┬───────┘
+        │ SQLModel       │ 文件读写
+┌───────▼────────┐ ┌─────▼────────────┐
+│ SQLite         │ │ data/uploads     │
+│ data/app.db    │ │ data/outputs     │
+└────────────────┘ └──────────────────┘
+```
+
+前端与后端同源部署时由 FastAPI 直接托管 `frontend/dist`；也支持 IIS / Caddy 独立托管前端，通过 `BOX_HUB_CORS_ORIGINS` 放行来源。
+
+***
+
+## 🔗 新增接口（分享 / 批量 / 存储）
+
+| 方法   | 路径                              | 说明                                             |
+| ------ | --------------------------------- | ------------------------------------------------ |
+| POST   | `/api/tasks/batch/retry`          | 批量重试失败 / 取消任务，body `{ "ids": [...] }` |
+| POST   | `/api/tasks/batch/delete`         | 批量取消 / 删除任务记录                          |
+| POST   | `/api/tasks/{id}/share`           | 生成分享链接（`expires_hours` / `passcode`）     |
+| GET    | `/api/shares/{token}`             | 公开获取分享元信息                               |
+| POST   | `/api/shares/{token}/download`    | 校验提取码并下载文件                             |
+| DELETE | `/api/shares/{token}?owner_hash=` | 撤销分享链接                                     |
+| GET    | `/api/system/storage`             | uploads / outputs 占用与磁盘余量                 |
+| POST   | `/api/system/storage/cleanup`     | 清理过期文件（`older_than_days=0` 为清空）       |
+| POST   | `/api/auth/key-qr`                | 把 11 位密钥渲染为 SVG 二维码                    |
+
+界面侧新增：任务批量操作与 CSV 导出、完成提醒（浏览器通知）、分享链接弹窗与公开落地页 `/s/:token`、存储用量面板、工具收藏 / 最近使用、`Ctrl + K` 聚焦搜索、密钥复制与二维码。
 
 ***
 
@@ -278,4 +365,18 @@ curl http://localhost:8000/api/tasks                  # → []
 * **任务进度没实时推送？** 确认浏览器未禁用 SSE（扩展或 CSP），并检查 Caddy `/sse/*` 的 `flush_interval -1` 生效。
 
 * **Rust 模块编译失败？** 不影响使用，`rust_bridge.py` 有纯 Python 回退。
+
+* **分享链接提示"已过期 / 已撤销"？** 分享默认 24 小时有效，可在任务中心重新生成；撤销后立即失效。带提取码的链接需要输入 4-16 位字母或数字。
+
+* **前端能打开但接口 403 / CORS 报错？** 后端默认只放行本机来源。独立域名或 IIS 端口访问时，把来源写入 `.env` 的 `BOX_HUB_CORS_ORIGINS` 并重启。
+
+* **任务完成没有桌面通知？** 需在任务中心点击「完成提醒」授权浏览器通知；`http://` 局域网地址下部分浏览器会禁用通知，可改用 `localhost` 或 HTTPS 访问。
+
+* **清理存储后旧结果下载 404？** 输出文件已被删除，任务记录仍在但无法再下载；分享链接同样失效。清理前请先下载需要的文件。
+
+***
+
+## 📄 License
+
+MIT © 2026 song08
 

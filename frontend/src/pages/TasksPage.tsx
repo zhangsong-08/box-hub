@@ -35,12 +35,18 @@ const statusStyles: Record<string, string> = {
  * 不能仅用 es.onmessage（只接收无 event: 头的消息），必须用 addEventListener 分别订阅。
  */
 function useTasksStream(onEvent: () => void) {
+  // 用 ref 保存最新回调，避免 SSE 只拿到首次渲染时的 refresh 闭包（ownerHash 变化后仍刷新旧身份数据）
+  const cbRef = useRef(onEvent);
+  useEffect(() => {
+    cbRef.current = onEvent;
+  });
+
   useEffect(() => {
     let alive = true;
     let es: EventSource | null = null;
     try {
       es = new EventSource(`${API}/api/tasks/stream`, { withCredentials: false });
-      const trigger = (): void => { if (alive) onEvent(); };
+      const trigger = (): void => { if (alive) cbRef.current(); };
       es.addEventListener("hello", trigger);
       es.addEventListener("created", trigger);
       es.addEventListener("started", trigger);
@@ -55,7 +61,6 @@ function useTasksStream(onEvent: () => void) {
       alive = false;
       if (es) try { es.close(); } catch { /* ignore */ }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 }
 
@@ -101,6 +106,38 @@ export default function TasksPage() {
   const [stats, setStats] = useState({ total: 0, running: 0, success: 0, failed: 0 });
   const [loading, setLoading] = useState<boolean>(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [notifyEnabled, setNotifyEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("boxhub-task-notify") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [toast, setToast] = useState<string | null>(null);
+  const [shareTask, setShareTask] = useState<TaskItem | null>(null);
+  const prevStatusRef = useRef<Map<string, string>>(new Map());
+  const notifyRef = useRef(notifyEnabled);
+  useEffect(() => {
+    notifyRef.current = notifyEnabled;
+  }, [notifyEnabled]);
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  /** 完成通知：页面内 toast + 浏览器通知（需用户授权） */
+  const pushNotice = useCallback((title: string, body: string, tag: string): void => {
+    setToast(`${title}｜${body}`);
+    if (notifyRef.current && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      try {
+        new Notification(title, { body, tag });
+      } catch {
+        /* ignore */
+      }
+    }
+  }, []);
 
   const refresh = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -116,12 +153,33 @@ export default function TasksPage() {
         success: arr.filter((t) => t.status === "success").length,
         failed: arr.filter((t) => t.status === "failed").length,
       });
+
+      // 状态迁移通知：只提醒「上次还在排队 / 执行中」且本次已结束的任务
+      const prev = prevStatusRef.current;
+      for (const task of arr) {
+        const old = prev.get(task.id);
+        if (old !== "pending" && old !== "running") continue;
+        if (task.status === "success") {
+          pushNotice(
+            t("tasks.notify.successTitle"),
+            t("tasks.notify.successBody", { type: task.task_type }),
+            task.id
+          );
+        } else if (task.status === "failed") {
+          pushNotice(
+            t("tasks.notify.failedTitle"),
+            t("tasks.notify.failedBody", { type: task.task_type }),
+            task.id
+          );
+        }
+      }
+      prevStatusRef.current = new Map(arr.map((task) => [task.id, task.status]));
     } catch (e) {
       console.error(e);
     } finally {
       setLoading(false);
     }
-  }, [ownerHash]);
+  }, [ownerHash, pushNotice, t]);
 
   useTasksExternalRefresh(() => refresh);
   useTasksStream(refresh);
@@ -150,6 +208,124 @@ export default function TasksPage() {
       await fetch(`${API}/api/tasks/${id}/retry`, { method: "POST" });
       refresh();
     } catch {}
+  };
+
+  /* ---------- 批量操作 / 导出 / 通知 ---------- */
+  const selectedIds = Array.from(selected);
+  const allSelected = filtered.length > 0 && filtered.every((task) => selected.has(task.id));
+
+  const toggleSelect = (id: string): void => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = (): void => {
+    setSelected(allSelected ? new Set() : new Set(filtered.map((task) => task.id)));
+  };
+
+  const batchAction = async (action: "retry" | "delete"): Promise<void> => {
+    if (selectedIds.length === 0) return;
+    if (action === "delete" && !window.confirm(t("tasks.batch.confirmDelete", { n: selectedIds.length }))) {
+      return;
+    }
+    try {
+      const resp = await fetch(`${API}/api/tasks/batch/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedIds }),
+      });
+      const j = (await resp.json().catch(() => ({}))) as {
+        detail?: string;
+        retried?: number;
+        deleted?: number;
+      };
+      if (!resp.ok) throw new Error(j.detail ?? `HTTP ${resp.status}`);
+      setSelected(new Set());
+      setToast(
+        action === "retry"
+          ? t("tasks.batch.retried", { n: j.retried ?? 0 })
+          : t("tasks.batch.deleted", { n: j.deleted ?? 0 })
+      );
+      void refresh();
+    } catch (e) {
+      setToast(t("tasks.batch.failed", { msg: e instanceof Error ? e.message : String(e) }));
+    }
+  };
+
+  const exportCsv = (): void => {
+    const header = [
+      "id",
+      "task_type",
+      "status",
+      "progress",
+      "created_at",
+      "started_at",
+      "finished_at",
+      "error",
+      "result_path",
+    ];
+    const esc = (v: unknown): string => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = [header.join(",")].concat(
+      filtered.map((row) =>
+        [
+          row.id,
+          row.task_type,
+          row.status,
+          row.progress,
+          row.created_at,
+          row.started_at,
+          row.finished_at,
+          row.error,
+          row.result_path,
+        ]
+          .map(esc)
+          .join(",")
+      )
+    );
+    // BOM 保证 Excel 中文不乱码
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `boxhub-tasks-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 0);
+    setToast(t("tasks.exported", { n: filtered.length }));
+  };
+
+  const toggleNotify = async (): Promise<void> => {
+    if (notifyEnabled) {
+      setNotifyEnabled(false);
+      try {
+        window.localStorage.setItem("boxhub-task-notify", "0");
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    if (typeof Notification === "undefined") {
+      setToast(t("tasks.notify.unsupported"));
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm === "default") perm = await Notification.requestPermission();
+    if (perm !== "granted") {
+      setToast(t("tasks.notify.denied"));
+      return;
+    }
+    setNotifyEnabled(true);
+    try {
+      window.localStorage.setItem("boxhub-task-notify", "1");
+    } catch {
+      /* ignore */
+    }
+    setToast(t("tasks.notify.enabled"));
   };
 
   const fmtDate = (s: string | null | undefined): string => {
@@ -332,6 +508,71 @@ export default function TasksPage() {
         </div>
       </div>
 
+      {/* 批量操作 / 导出 / 通知 */}
+      <div
+        className="flex flex-wrap items-center gap-2 rounded-xl border p-3 text-sm"
+        style={{ background: "var(--panel-subtle)", borderColor: "var(--panel-border)" }}
+      >
+        <button
+          type="button"
+          onClick={toggleSelectAll}
+          className="px-2.5 py-1 rounded-lg border text-xs transition hover:opacity-90"
+          style={{ background: "var(--panel-bg)", borderColor: "var(--panel-border)" }}
+        >
+          {allSelected ? t("tasks.selectNone") : t("tasks.selectAll")}
+        </button>
+        <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+          {t("tasks.selectedCount", { n: selected.size })}
+        </span>
+        <button
+          type="button"
+          disabled={selected.size === 0}
+          onClick={(): void => { void batchAction("retry"); }}
+          className="px-2.5 py-1 rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-xs text-indigo-600 dark:text-indigo-300 transition hover:bg-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {t("tasks.batchRetry")}
+        </button>
+        <button
+          type="button"
+          disabled={selected.size === 0}
+          onClick={(): void => { void batchAction("delete"); }}
+          className="px-2.5 py-1 rounded-lg border border-rose-500/30 bg-rose-500/10 text-xs text-rose-600 dark:text-rose-300 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {t("tasks.batchDelete")}
+        </button>
+
+        <div className="md:ml-auto flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={exportCsv}
+            className="px-2.5 py-1 rounded-lg border text-xs transition hover:opacity-90"
+            style={{ background: "var(--panel-bg)", borderColor: "var(--panel-border)" }}
+          >
+            {t("tasks.exportCsv")}
+          </button>
+          <button
+            type="button"
+            onClick={(): void => { void toggleNotify(); }}
+            className={`px-2.5 py-1 rounded-lg border text-xs transition ${
+              notifyEnabled
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                : "border-[var(--panel-border)] text-[var(--text-muted)] hover:opacity-90"
+            }`}
+            style={notifyEnabled ? {} : { background: "var(--panel-bg)" }}
+            title={t("tasks.notify.hint")}
+          >
+            {notifyEnabled ? `🔔 ${t("tasks.notifyOn")}` : `🔕 ${t("tasks.notifyOff")}`}
+          </button>
+        </div>
+      </div>
+
+      {/* 提示条 */}
+      {toast && (
+        <div className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-sm text-sky-700 dark:text-sky-200">
+          {toast}
+        </div>
+      )}
+
       {/* 任务列表 */}
       <div className="rounded-xl border overflow-hidden" style={{ background: "var(--panel-bg)", borderColor: "var(--panel-border)" }}>
         <div className="overflow-x-auto">
@@ -341,6 +582,15 @@ export default function TasksPage() {
               style={{ background: "var(--panel-subtle)", color: "var(--text-muted)" }}
             >
               <tr>
+                <th className="w-10 px-3 py-3">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={toggleSelectAll}
+                    aria-label={allSelected ? t("tasks.selectNone") : t("tasks.selectAll")}
+                    className="h-3.5 w-3.5 cursor-pointer accent-indigo-500"
+                  />
+                </th>
                 <th className="text-left px-4 py-3 font-medium">{t("tasks.th.id")}</th>
                 <th className="text-left px-4 py-3 font-medium">{t("tasks.th.type")}</th>
                 <th className="text-left px-4 py-3 font-medium">{t("tasks.th.status")}</th>
@@ -352,14 +602,14 @@ export default function TasksPage() {
             <tbody style={{ borderColor: "var(--divider)" }} className="divide-y">
               {loading && filtered.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-slate-400">
+                  <td colSpan={7} className="px-4 py-12 text-center text-slate-400">
                     {t("tasks.loading")}
                   </td>
                 </tr>
               )}
               {!loading && filtered.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-slate-500">
+                  <td colSpan={7} className="px-4 py-12 text-center text-slate-500">
                     {items.length === 0
                       ? t("tasks.empty")
                       : t("tasks.noMatch")}
@@ -376,6 +626,15 @@ export default function TasksPage() {
                         expanded ? "bg-slate-100 dark:bg-white/[0.04]" : ""
                       }`}
                     >
+                      <td className="px-3 py-3 align-middle" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selected.has(task.id)}
+                          onChange={() => toggleSelect(task.id)}
+                          aria-label={t("tasks.selectOne")}
+                          className="h-3.5 w-3.5 cursor-pointer accent-indigo-500"
+                        />
+                      </td>
                       <td className="px-4 py-3 align-middle">
                         <div className="flex items-center gap-2">
                           <svg
@@ -436,12 +695,20 @@ export default function TasksPage() {
                           className="inline-flex gap-1"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {task.status === "success" && task.download_token && (
+                          {(task.status === "success" && task.download_token) && (
                             <button
                               onClick={(): void => { void download(task); }}
                               className="px-2 py-1 rounded-md text-xs bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 active:bg-emerald-500/35 transition"
                             >
                               {t("tasks.download")}
+                            </button>
+                          )}
+                          {task.status === "success" && task.result_path && (
+                            <button
+                              onClick={() => setShareTask(task)}
+                              className="px-2 py-1 rounded-md text-xs bg-sky-500/15 text-sky-600 dark:text-sky-300 border border-sky-500/30 hover:bg-sky-500/25 transition"
+                            >
+                              {t("tasks.share")}
                             </button>
                           )}
                           {(task.status === "failed" || task.status === "cancelled") && (
@@ -465,7 +732,7 @@ export default function TasksPage() {
                     </tr>
                     {expanded && (
                       <tr style={{ background: "var(--panel-subtle)" }}>
-                        <td colSpan={6} className="px-4 py-4">
+                        <td colSpan={7} className="px-4 py-4">
                           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">
                             <div
                               className="rounded-lg border p-3"
@@ -559,6 +826,207 @@ export default function TasksPage() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {shareTask && (
+        <ShareDialog
+          task={shareTask}
+          ownerHash={ownerHash}
+          onClose={() => setShareTask(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ============================================================
+ * 分享链接弹窗：选择有效期、可选提取码，创建后可复制链接 / 撤销
+ * ============================================================ */
+function ShareDialog({
+  task,
+  ownerHash,
+  onClose,
+}: {
+  task: TaskItem;
+  ownerHash: string;
+  onClose: () => void;
+}): JSX.Element {
+  const { t } = useI18n();
+  const [hours, setHours] = useState<number>(24);
+  const [passcode, setPasscode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [share, setShare] = useState<{
+    token: string;
+    url_path: string;
+    expires_at: string;
+    has_passcode: boolean;
+  } | null>(null);
+
+  const url = share ? `${window.location.origin}${share.url_path}` : "";
+
+  const create = async (): Promise<void> => {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fetch(`${API}/api/tasks/${task.id}/share`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          expires_hours: hours,
+          passcode: passcode.trim() || null,
+          owner_hash: ownerHash,
+        }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j?.detail ?? `HTTP ${r.status}`);
+      setShare({
+        token: j.token,
+        url_path: j.url_path,
+        expires_at: j.expires_at,
+        has_passcode: !!j.has_passcode,
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copy = async (): Promise<void> => {
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      window.prompt(t("share.copyManually"), url);
+    }
+  };
+
+  const revoke = async (): Promise<void> => {
+    if (!share) return;
+    if (!window.confirm(t("share.revokeConfirm"))) return;
+    try {
+      await fetch(`${API}/api/shares/${share.token}?owner_hash=${encodeURIComponent(ownerHash)}`, {
+        method: "DELETE",
+      });
+      setShare(null);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+      onClick={onClose}
+      role="presentation"
+    >
+      <div
+        className="w-full max-w-md rounded-2xl border p-5 shadow-2xl"
+        style={{ background: "var(--panel-bg)", borderColor: "var(--panel-border)" }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold">{t("share.title")}</h3>
+            <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
+              {task.task_type} · {task.id.slice(0, 8)}…
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t("common.cancel")}
+            className="rounded-md px-2 py-1 text-sm transition hover:opacity-70"
+            style={{ color: "var(--text-muted)" }}
+          >
+            ✕
+          </button>
+        </div>
+
+        {!share ? (
+          <div className="mt-4 space-y-3">
+            <label className="block text-xs" style={{ color: "var(--text-muted)" }}>
+              {t("share.expiry")}
+              <select
+                value={hours}
+                onChange={(e) => setHours(Number(e.target.value))}
+                className="mt-1 w-full rounded-lg border px-3 py-2 text-sm text-[var(--text)]"
+                style={{ background: "var(--panel-subtle)", borderColor: "var(--panel-border)" }}
+              >
+                <option value={1}>{t("share.expiry1h")}</option>
+                <option value={24}>{t("share.expiry24h")}</option>
+                <option value={72}>{t("share.expiry3d")}</option>
+                <option value={168}>{t("share.expiry7d")}</option>
+              </select>
+            </label>
+
+            <label className="block text-xs" style={{ color: "var(--text-muted)" }}>
+              {t("share.passcode")}
+              <input
+                value={passcode}
+                onChange={(e) => setPasscode(e.target.value.replace(/[^A-Za-z0-9]/g, "").slice(0, 16))}
+                maxLength={16}
+                placeholder={t("share.passcodePlaceholder")}
+                className="mt-1 w-full rounded-lg border px-3 py-2 font-mono text-sm tracking-wider text-[var(--text)] outline-none"
+                style={{ background: "var(--panel-subtle)", borderColor: "var(--panel-border)" }}
+              />
+            </label>
+
+            {error && <p className="text-xs text-rose-500">{error}</p>}
+
+            <button
+              type="button"
+              onClick={(): void => { void create(); }}
+              disabled={busy}
+              className="w-full rounded-lg bg-[var(--brand)] px-3 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-60"
+            >
+              {busy ? t("common.submitting") : t("share.create")}
+            </button>
+          </div>
+        ) : (
+          <div className="mt-4 space-y-3">
+            <div
+              className="break-all rounded-lg border px-3 py-2 font-mono text-xs"
+              style={{ background: "var(--code-bg)", borderColor: "var(--code-border)" }}
+            >
+              {url}
+            </div>
+            <div className="text-xs" style={{ color: "var(--text-muted)" }}>
+              {t("share.expiresAt", { time: new Date(share.expires_at).toLocaleString() })}
+              {share.has_passcode ? ` · ${t("share.hasPasscode")}` : ""}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={(): void => { void copy(); }}
+                className="rounded-lg border px-3 py-2 text-xs font-medium text-[var(--text)] transition hover:opacity-90"
+                style={{ background: "var(--panel-subtle)", borderColor: "var(--panel-border)" }}
+              >
+                {copied ? `✓ ${t("share.copied")}` : t("share.copy")}
+              </button>
+              <a
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-lg border px-3 py-2 text-center text-xs font-medium text-[var(--text)] transition hover:opacity-90"
+                style={{ background: "var(--panel-subtle)", borderColor: "var(--panel-border)" }}
+              >
+                {t("share.open")}
+              </a>
+            </div>
+            <button
+              type="button"
+              onClick={(): void => { void revoke(); }}
+              className="w-full rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 transition hover:bg-rose-500/20 dark:text-rose-300"
+            >
+              {t("share.revoke")}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

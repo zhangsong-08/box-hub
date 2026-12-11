@@ -1,5 +1,5 @@
 ﻿import { NavLink, Outlet, useLocation, useNavigate, Link } from "react-router-dom";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import RightPanel from "@/components/RightPanel";
 import { useTheme } from "@/hooks/useTheme";
 import { useI18n } from "@/hooks/useI18n";
@@ -378,6 +378,25 @@ function Layout(): JSX.Element {
   });
   const [search, setSearch] = useState<string>("");
   const [toolsIndex, setToolsIndex] = useState<ToolMeta[]>([]);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  // 快捷键：Ctrl/Cmd + K 聚焦顶栏搜索，Esc 失焦
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (e.key === "Escape") {
+        setMobileOpen(false);
+        searchRef.current?.blur();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // 持久化桌面侧边栏折叠状态
   useEffect(() => {
@@ -536,12 +555,19 @@ function Layout(): JSX.Element {
               <div className="flex h-10 items-center gap-2 rounded-lg border border-[var(--card-border)] bg-[var(--surface-muted)] px-4 transition focus-within:ring-1 focus-within:ring-blue-500/40">
                 <SearchIcon className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
                 <input
+                  ref={searchRef}
                   type="text"
                   value={search}
                   onChange={(e): void => setSearch(e.target.value)}
                   placeholder={t("search.placeholder")}
                   className="w-full flex-1 bg-transparent text-sm text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
                 />
+                <kbd
+                  title={t("search.shortcutHint")}
+                  className="hidden shrink-0 rounded border border-[var(--card-border)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] lg:inline-block"
+                >
+                  Ctrl K
+                </kbd>
                 <button
                   type="submit"
                   className="shrink-0 rounded-md px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] border border-white/5 hover:bg-white/5 hover:text-[var(--text)] transition"

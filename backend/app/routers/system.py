@@ -6,10 +6,11 @@ import platform
 import socket
 import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 import psutil
 from fastapi import APIRouter, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlmodel import Session, select
 
@@ -516,4 +517,158 @@ async def get_overview(db: SessionDep) -> dict[str, Any]:
             "total": log_total,
             "by_level": log_counts,
         },
+    }
+
+
+# ---------------------------------------------------------------------------
+# 存储用量与清理：uploads / outputs 占用、过期文件清理
+# ---------------------------------------------------------------------------
+def _dir_usage(path: str) -> dict[str, Any]:
+    """统计目录下的文件数与总字节数（不跟随符号链接）。"""
+    files = 0
+    total = 0
+    if not os.path.isdir(path):
+        return {"path": os.path.abspath(path), "files": 0, "bytes": 0, "bytes_text": "0 B"}
+    for root, _dirs, names in os.walk(path):
+        for name in names:
+            fp = os.path.join(root, name)
+            try:
+                if os.path.islink(fp):
+                    continue
+                total += os.path.getsize(fp)
+                files += 1
+            except OSError:
+                continue
+    return {
+        "path": os.path.abspath(path),
+        "files": files,
+        "bytes": total,
+        "bytes_text": _fmt_bytes(total),
+    }
+
+
+@router.get("/storage")
+async def get_storage(db: SessionDep) -> dict[str, Any]:
+    """返回 uploads / outputs 占用情况与数据目录磁盘余量。"""
+    uploads = _dir_usage(settings.UPLOAD_DIR)
+    outputs = _dir_usage(settings.OUTPUT_DIR)
+    tasks_dir = _dir_usage(settings.TASK_DIR)
+    try:
+        disk = psutil.disk_usage(settings.DATA_DIR)
+        disk_info = {
+            "total": disk.total,
+            "used": disk.used,
+            "free": disk.free,
+            "percent": float(disk.percent),
+            "total_text": _fmt_bytes(disk.total),
+            "free_text": _fmt_bytes(disk.free),
+        }
+    except Exception:  # noqa: BLE001
+        disk_info = {"total": 0, "used": 0, "free": 0, "percent": 0, "total_text": "—", "free_text": "—"}
+
+    task_total: int = db.exec(select(func.count()).select_from(Task)).one()  # type: ignore[attr-defined]
+
+    return {
+        "uploads": uploads,
+        "outputs": outputs,
+        "tasks": tasks_dir,
+        "total_bytes": uploads["bytes"] + outputs["bytes"] + tasks_dir["bytes"],
+        "total_bytes_text": _fmt_bytes(uploads["bytes"] + outputs["bytes"] + tasks_dir["bytes"]),
+        "disk": disk_info,
+        "task_count": int(task_total),
+    }
+
+
+class StorageCleanupBody(BaseModel):
+    """清理请求：目标目录、保留天数（0 表示全部）与试运行开关。"""
+
+    target: Literal["uploads", "outputs", "all"] = "outputs"
+    older_than_days: int = Field(default=3, ge=0, le=365)
+    dry_run: bool = False
+
+
+def _cleanup_dir(root: str, cutoff: float) -> tuple[int, int]:
+    """删除 root 下 mtime 早于 cutoff 的文件，返回（文件数, 释放字节）。"""
+    removed = 0
+    freed = 0
+    if not os.path.isdir(root):
+        return removed, freed
+    real_root = os.path.normcase(os.path.abspath(root))
+    for cur, _dirs, names in os.walk(real_root, topdown=False):
+        for name in names:
+            fp = os.path.join(cur, name)
+            try:
+                if os.path.islink(fp) or not os.path.isfile(fp):
+                    continue
+                if os.path.getmtime(fp) >= cutoff:
+                    continue
+                size = os.path.getsize(fp)
+                os.remove(fp)
+                removed += 1
+                freed += size
+            except OSError:
+                continue
+        # 清理空目录（保留根目录）
+        if os.path.normcase(os.path.abspath(cur)) != real_root:
+            try:
+                if not os.listdir(cur):
+                    os.rmdir(cur)
+            except OSError:
+                pass
+    return removed, freed
+
+
+@router.post("/storage/cleanup")
+async def cleanup_storage(body: StorageCleanupBody) -> dict[str, Any]:
+    """清理过期上传/输出文件。older_than_days=0 表示清空整个目录。"""
+    targets: list[str] = []
+    if body.target in ("uploads", "all"):
+        targets.append(settings.UPLOAD_DIR)
+    if body.target in ("outputs", "all"):
+        targets.append(settings.OUTPUT_DIR)
+
+    cutoff = time.time() - body.older_than_days * 86400 if body.older_than_days > 0 else float("inf")
+
+    if body.dry_run:
+        removable = 0
+        bytes_ = 0
+        for root in targets:
+            if not os.path.isdir(root):
+                continue
+            for cur, _dirs, names in os.walk(root):
+                for name in names:
+                    fp = os.path.join(cur, name)
+                    try:
+                        if os.path.islink(fp) or not os.path.isfile(fp):
+                            continue
+                        if os.path.getmtime(fp) >= cutoff:
+                            continue
+                        removable += 1
+                        bytes_ += os.path.getsize(fp)
+                    except OSError:
+                        continue
+        return {
+            "dry_run": True,
+            "target": body.target,
+            "older_than_days": body.older_than_days,
+            "removed_files": removable,
+            "freed_bytes": bytes_,
+            "freed_text": _fmt_bytes(bytes_),
+        }
+
+    removed = 0
+    freed = 0
+    for root in targets:
+        r, f = _cleanup_dir(root, cutoff)
+        removed += r
+        freed += f
+
+    log("INFO", f"存储清理完成：target={body.target} days={body.older_than_days} files={removed}")
+    return {
+        "dry_run": False,
+        "target": body.target,
+        "older_than_days": body.older_than_days,
+        "removed_files": removed,
+        "freed_bytes": freed,
+        "freed_text": _fmt_bytes(freed),
     }
