@@ -2,7 +2,7 @@
 # 启动 Box Hub 后端（读取根目录 .env 中的 BOX_HUB_HOST / BOX_HUB_PORT）
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 set -a
 # shellcheck disable=SC1091

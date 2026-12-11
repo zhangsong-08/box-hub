@@ -49,13 +49,13 @@
 ```bash
 git clone https://github.com/zhangsong-08/box-hub.git
 cd box-hub
-bash scripts/install.sh
+bash scripts/linux/install.sh
 ```
 
 安装完成后：
 
 ```bash
-bash scripts/run-backend.sh      # 前台启动
+bash scripts/linux/run-backend.sh      # 前台启动
 # 或在安装时选择安装为 systemd 服务（开机自启）
 sudo systemctl status boxhub
 ```
@@ -67,10 +67,10 @@ sudo systemctl status boxhub
 ```powershell
 git clone https://github.com/zhangsong-08/box-hub.git
 cd box-hub
-powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+powershell -ExecutionPolicy Bypass -File scripts\windows\install.ps1
 ```
 
-安装完成后双击 `start-boxhub.bat`（或运行 `start-boxhub.ps1`），打开 `http://127.0.0.1:8000`。
+安装完成后双击 `start-boxhub.bat`，打开 `http://127.0.0.1:8000`。
 
 ### 访问范围说明
 
@@ -82,6 +82,17 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 选择公网访问时，Windows 安装脚本会自动请求 UAC 添加防火墙规则；Linux 请自行放行端口（如 `sudo ufw allow 8000/tcp`），公网环境建议使用 Caddy/Nginx 反代并启用 HTTPS。
 
 配置保存在根目录 `.env`（已被 `.gitignore` 排除，不会提交）。
+
+### 无人值守安装
+
+```bash
+# Linux：仅本机 / 公网 + 自定义端口 + 跳过交互
+bash scripts/linux/install.sh --local
+bash scripts/linux/install.sh --public --port=8000 --yes
+
+# Windows
+powershell -ExecutionPolicy Bypass -File scripts\windows\install.ps1 -Public -Port 8000 -Yes
+```
 
 ### 多端仓库说明
 
@@ -205,10 +216,14 @@ box-hub/
 │  └─ Dockerfile    python:3.11-slim + 多引擎 + HEALTHCHECK
 ├─ crates/hash-fast Rust PYO3 可选加速（SHA-256/MD5）
 ├─ deploy/Caddyfile Caddy 2 反代 + SPA 回退 + SSE 无缓冲 + gzip
+├─ scripts/
+│  ├─ linux/        install.sh / run-backend.sh
+│  └─ windows/      install.ps1 / start-boxhub.ps1 / stop-boxhub.ps1
 ├─ data/            运行时数据 (uploads / outputs / tasks / logs / app.db)
 ├─ docker-compose.yml
+├─ .env.example     部署配置示例
 ├─ .gitignore / backend/.dockerignore / frontend/.dockerignore
-├─ LICENSE          MIT  Copyright (c) 2026 song
+├─ LICENSE          MIT  Copyright (c) 2026 song08
 └─ README.md
 ```
 

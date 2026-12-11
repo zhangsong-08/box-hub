@@ -3,7 +3,7 @@
 param()
 
 $ErrorActionPreference = "Stop"
-$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
 $EnvFile = Join-Path $Root ".env"
 
 function Read-DotEnv {

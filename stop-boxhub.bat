@@ -4,6 +4,6 @@ echo ========================================
 echo   Box Hub - 停止
 echo ========================================
 echo.
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0stop-boxhub.ps1" %*
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\windows\stop-boxhub.ps1" %*
 echo.
 pause
