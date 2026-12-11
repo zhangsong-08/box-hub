@@ -284,7 +284,7 @@ box-hub/
 │ │            tasks / tools /   │
 │ │            system / share    │
 │ ├─ 任务队列: asyncio worker 池  │
-│ ├─ 工具注册表: 102 个工具       │
+│ ├─ 工具注册表: 95 个工具        │
 │ └─ 引擎探测: ffmpeg / LO / IM  │
 └───────┬────────────────┬───────┘
         │ SQLModel       │ 文件读写
