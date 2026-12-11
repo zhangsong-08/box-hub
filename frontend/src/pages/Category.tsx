@@ -1576,9 +1576,6 @@ const TOOL_PARAM_SCHEMAS: Record<string, ParamField[]> = {
     { key: "file_ids", label: "选择要打包的文件", required: true, kind: "files", hint: "支持多选，所有文件一起打包为 ZIP" },
     { key: "output_name", label: "输出 zip 名称", default: "archive.zip" },
   ],
-  zip_extract: [
-    { key: "file_id", label: "选择要解压的 ZIP 文件", required: true },
-  ],
   zip_password: [
     { key: "file_ids", label: "选择多个文件", required: true, kind: "files" },
     { key: "password", label: "压缩密码", required: true, placeholder: "至少 1 位" },

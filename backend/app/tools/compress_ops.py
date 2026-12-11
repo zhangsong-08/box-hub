@@ -110,83 +110,6 @@ class ZipCreateHandler(ToolHandler):
             return ToolRunResult(ok=False, error_message=f"ZIP 打包失败: {exc}")
 
 
-class ZipExtractHandler(ToolHandler):
-    handler_id: str = "zip_extract"
-    category: str = "compress"
-    title: str = "ZIP 解压"
-    description: str = "解压上传的 ZIP 包，并将解压后的文件重新打包为 ZIP 返回。"
-    is_real: bool = True
-    engine_required: str | None = None
-
-    async def run(self, params: dict[str, Any], ctx: TaskContext) -> ToolRunResult:
-        file_id: str = str(params.get("file_id", ""))
-        await ctx.emit_progress(5, None, "校验上传文件元数据…")
-        src, err = resolve_upload_path_or_error(ctx, file_id)
-        if err is not None or src is None:
-            return ToolRunResult(ok=False, error_message=err or "上传文件解析失败")
-
-        outputs_dir = Path(ctx.outputs_dir)
-        stem = Path(src.name).stem
-        extract_dir = outputs_dir / f"_extract_{stem}"
-        out_zip = _safe_output_path(ctx, f"{stem}_extracted.zip")
-        src_size = src.stat().st_size
-
-        try:
-            main_loop = asyncio.get_running_loop()
-        except RuntimeError:
-            main_loop = None
-        _thread_report = _make_thread_reporter(ctx.emit_progress, main_loop)
-
-        def _clean_and_mkdir() -> None:
-            shutil.rmtree(str(extract_dir), ignore_errors=True)
-            extract_dir.mkdir(parents=True, exist_ok=True)
-
-        await asyncio.to_thread(_clean_and_mkdir)
-        await ctx.emit_progress(12, None, f"源 ZIP {src.name}（{src_size:,} bytes），读取条目清单并解压…")
-
-        def _do_extract() -> tuple[int, int]:
-            count = 0
-            skipped = 0
-            with zipfile.ZipFile(src, "r") as zf:
-                names = zf.namelist()
-                total_entries = len(names)
-                for idx, name in enumerate(names, start=1):
-                    target = (extract_dir / name).resolve()
-                    if extract_dir.resolve() not in target.parents and target != extract_dir.resolve():
-                        skipped += 1
-                        continue
-                    zf.extract(name, extract_dir)
-                    count += 1
-                    pct = 12 + int(idx / max(1, total_entries) * 75)
-                    if idx == 1 or idx == total_entries or idx % max(1, total_entries // 5) == 0:
-                        _thread_report(pct, f"解压进度 {idx}/{total_entries} 条目（已跳过 {skipped} 个非法路径）")
-            return count, skipped
-
-        try:
-            count, skipped = await asyncio.to_thread(_do_extract)
-            await ctx.emit_progress(90, None, f"解压完成：{count} 个文件（跳过 {skipped} 个非法路径），正在重新打包…")
-
-            def _repack() -> int:
-                n = 0
-                with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as zf:
-                    for p in extract_dir.rglob("*"):
-                        if p.is_file():
-                            arcname = p.relative_to(extract_dir).as_posix()
-                            zf.write(p, arcname=arcname)
-                            n += 1
-                return n
-            n2 = await asyncio.to_thread(_repack)
-            await ctx.emit_progress(98, None, "校验重新打包的 zip…")
-            if not out_zip.is_file():
-                return ToolRunResult(ok=False, error_message="重打包输出 zip 未生成")
-            await ctx.emit_progress(100, None, f"ZIP 解压→重打包完成：共 {n2} 个文件，结果 {out_zip.stat().st_size:,} bytes")
-            return ToolRunResult(ok=True, result_path=str(out_zip))
-        except Exception as exc:
-            return ToolRunResult(ok=False, error_message=f"ZIP 解压失败: {exc}")
-        finally:
-            await asyncio.to_thread(lambda d: shutil.rmtree(d, ignore_errors=True), str(extract_dir))
-
-
 class ZipPasswordHandler(ToolHandler):
     handler_id: str = "zip_password"
     category: str = "compress"
@@ -605,7 +528,6 @@ class _CompressPlaceholder(ToolHandler):
 
 def register_compress_tools() -> None:
     tool_registry.register(ZipCreateHandler())
-    tool_registry.register(ZipExtractHandler())
     tool_registry.register(ZipPasswordHandler())
     tool_registry.register(TarCreateHandler())
     tool_registry.register(RarExtractHandler())
