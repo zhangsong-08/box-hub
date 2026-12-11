@@ -18,6 +18,7 @@ def _handler_to_meta(h: Any) -> ToolRegister:
         category=h.category,
         title=h.title,
         description=h.description,
+        scope=getattr(h, "scope", None),
         is_real=bool(getattr(h, "is_real", True)),
         engine_required=getattr(h, "engine_required", None),
     )

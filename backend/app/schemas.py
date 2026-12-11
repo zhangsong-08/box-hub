@@ -47,6 +47,7 @@ class ToolRegister(BaseModel):
     category: str
     title: str
     description: str
+    scope: Optional[str] = None
     is_real: bool
     engine_required: Optional[str] = None
 

@@ -11,6 +11,7 @@ type ToolMeta = {
   category: string;
   title: string;
   description: string;
+  scope?: string | null;
   is_real: boolean;
   engine_required: string | null;
 };
@@ -907,6 +908,17 @@ function ToolDetailPanel({
 
         <p className="text-sm text-[var(--text-muted)] leading-relaxed">{tool.description}</p>
 
+        {tool.scope && (
+          <div className="rounded-lg border border-[var(--card-border)] bg-[var(--surface-muted)] px-3 py-2.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              {t("cat.scope")}
+            </p>
+            <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-[var(--text-muted)]">
+              {tool.scope}
+            </p>
+          </div>
+        )}
+
         {schema.length === 0 && tool.is_real ? (
           <div className="text-xs text-[var(--text-muted)] italic">{t("cat.noParams")}</div>
         ) : null}
@@ -1226,6 +1238,43 @@ const TOOL_PARAM_SCHEMAS: Record<string, ParamField[]> = {
     { key: "count", label: "返回次数", required: true, kind: "number", default: "5" },
   ],
   // file
+  file_rename: [
+    { key: "file_ids", label: "选择要重命名的文件", required: true, kind: "files", hint: "支持多选；结果会打包为 ZIP" },
+    { key: "prefix", label: "文件名前缀（可选）", placeholder: "如 2026_" },
+    { key: "suffix", label: "文件名后缀（可选）", placeholder: "如 _final" },
+    { key: "find", label: "文件名查找（可选）", placeholder: "文件名中要替换的片段" },
+    { key: "replace", label: "替换为（可选）", placeholder: "留空表示删除匹配片段" },
+    { key: "index", label: "追加序号", kind: "select", default: "1", options: [
+      { label: "是（_001）", value: "1" },
+      { label: "否", value: "0" },
+    ]},
+    { key: "start", label: "序号起始", kind: "number", default: "1" },
+    { key: "digits", label: "序号位数", kind: "number", default: "3", hint: "1-6 位，如 3 → 001" },
+  ],
+  file_text_replace: [
+    { key: "file_ids", label: "选择文本文件", required: true, kind: "files", hint: "支持多选；仅处理 UTF-8 / GB18030 文本" },
+    { key: "find", label: "查找内容", required: true, kind: "textarea", placeholder: "要查找的字符串或正则表达式" },
+    { key: "replace", label: "替换为", kind: "textarea", placeholder: "留空表示删除匹配内容" },
+    { key: "use_regex", label: "使用正则", kind: "select", default: "0", options: [
+      { label: "否（普通文本）", value: "0" },
+      { label: "是（正则表达式）", value: "1" },
+    ]},
+    { key: "ignore_case", label: "忽略大小写", kind: "select", default: "0", options: [
+      { label: "否", value: "0" },
+      { label: "是", value: "1" },
+    ]},
+  ],
+  file_compare: [
+    { key: "file_ids", label: "选择两个文件", required: true, kind: "files", hint: "第 1 个为文件 A，第 2 个为文件 B" },
+    { key: "mode", label: "对比方式", kind: "select", default: "text", options: [
+      { label: "文本逐行", value: "text" },
+      { label: "二进制逐字节", value: "bytes" },
+    ]},
+    { key: "ignore_whitespace", label: "忽略空白差异", kind: "select", default: "0", options: [
+      { label: "否", value: "0" },
+      { label: "是", value: "1" },
+    ]},
+  ],
   file_merge: [
     { key: "file_ids", label: "选择要合并的文件", required: true, kind: "files", hint: "支持多选；按上传顺序拼接" },
     { key: "output_name", label: "输出文件名", default: "merged.bin" },

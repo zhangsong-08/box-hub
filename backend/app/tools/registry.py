@@ -91,6 +91,7 @@ class ToolHandler(ABC):
     category: str
     title: str
     description: str
+    scope: Optional[str] = None
     is_real: bool = True
     engine_required: Optional[str] = None
 
